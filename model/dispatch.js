@@ -17,7 +17,16 @@ function instruction(area, reading) {
   return pending.length ? '到场复核：' + pending.map(item => item.label).join('、') : '按原路线开放';
 }
 
-export function buildDispatch(route, records) {
+function defaultSelection(route, records) {
+  return new Set(route.sections
+    .filter(area => area.required || records[area.id]?.confirmed)
+    .map(area => area.id));
+}
+
+export function buildDispatch(route, records, include = null) {
+  const selected = include == null
+    ? defaultSelection(route, records)
+    : new Set(include);
   const duties = [];
   const missing = [];
   const skipped = [];
@@ -25,10 +34,13 @@ export function buildDispatch(route, records) {
   let reviewed = 0;
   let occupants = 0;
   for (const area of route.sections) {
+    if (!selected.has(area.id)) {
+      skipped.push(area.id);
+      continue;
+    }
     const record = records[area.id];
     if (!record?.confirmed) {
-      if (area.required) missing.push(area.id);
-      else skipped.push(area.id);
+      missing.push(area.id);
       continue;
     }
     reviewed++;
@@ -50,7 +62,7 @@ export function buildDispatch(route, records) {
     reviewed,
     missing,
     skipped,
-    ready: missing.length === 0,
+    ready: selected.size > 0 && missing.length === 0,
     status: DUTIES[severity],
     severity,
     occupants,
@@ -71,8 +83,8 @@ export function blankRecords(route) {
   ]));
 }
 
-export function nextRequired(route, records) {
-  return route.sections.find(area => area.required && !records[area.id]?.confirmed) ?? null;
+export function nextRequired(route, records, selected) {
+  return route.sections.find(area => selected.has(area.id) && !records[area.id]?.confirmed) ?? null;
 }
 
 export function dispatchSummary(dispatch) {

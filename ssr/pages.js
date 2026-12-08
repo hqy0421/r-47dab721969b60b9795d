@@ -67,12 +67,28 @@ function experimentPanel(route) {
   </details>`;
 }
 
+function selectionList(view) {
+  const items = view.route.sections.map(area => {
+    const checked = area.required || view.records[area.id].confirmed;
+    return `<label class="pick">
+      <input type="checkbox" data-include="${area.id}"${checked ? ' checked' : ''}>
+      <span>${escapeText(area.room)} · ${escapeText(area.title)}</span>
+      <small>${area.required ? '必巡点' : '附加点'}</small>
+    </label>`;
+  });
+  return `<fieldset class="desk-selection" data-selection>
+    <legend>本次交班收录区域</legend>
+    ${items.join('')}
+  </fieldset>`;
+}
+
 function dispatchPanel(view) {
   const dispatch = buildDispatch(view.route, view.records);
   const required = view.route.sections.filter(area => area.required).length;
   return `<aside class="desk" aria-label="交班复核">
     <h2>交班复核</h2>
     <p data-summary>${escapeText(dispatchSummary(dispatch))}</p>
+    ${selectionList(view)}
     <details data-round-progress class="round-progress">
       <summary>各区接管进度</summary>
       <p data-progress-label>必巡点 ${required} 处</p>

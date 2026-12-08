@@ -9,6 +9,8 @@ import { RoundChannel } from '../protocol/channel.js';
 import { revisionVector } from '../protocol/contract.js';
 import { compareState, readState } from '../protocol/reconcile.js';
 import { InputJournal } from '../replay/journal.js';
+import { AreaOwner } from '../replay/owner.js';
+import { reviewRound } from '../runtime/review.js';
 import { VisibleQueue } from '../runtime/scheduler.js';
 import { chooseStop } from '../runtime/route-index.js';
 import { HandoffTimeline } from '../observatory/timeline.js';
@@ -90,7 +92,8 @@ test('viewport queue drops waiting offscreen work and does not start a mounted s
 
 test('server preserves the revision boundary and seals a single immutable dispatch', () => {
   const run = new RoundSession(route, 'training', 1);
-  assert.throws(() => run.handoff(revisionVector(run.records), 4), /待接管/);
+  const include = ['foyer', 'paper', 'aisle'];
+  assert.throws(() => run.handoff({ revisions: revisionVector(run.records), include }, 4), /待接管/);
   assert.equal(run.accept('foyer', snapshot(12, 2, 1, 1), 5).accepted, 'advance');
   assert.equal(run.accept('foyer', snapshot(12, 2, 1, 1), 6).accepted, 'duplicate');
   assert.throws(() => run.accept('foyer', snapshot(11, 2, 1, 1), 7), /不同读数/);
@@ -98,12 +101,112 @@ test('server preserves the revision boundary and seals a single immutable dispat
   run.accept('paper', snapshot('normal'), 10);
   run.accept('aisle', snapshot(['light', 'path', 'door']), 12);
   const vector = revisionVector(run.records);
-  assert.throws(() => run.handoff({ ...vector, foyer: 1 }, 14), /不符/);
-  const first = run.handoff(vector, 15);
-  assert.deepEqual(run.handoff(vector, 17), first);
+  assert.throws(() => run.handoff({ revisions: { ...vector, foyer: 1 }, include }, 14), /不符/);
+  const first = run.handoff({ revisions: { ...vector, annex: 7 }, include }, 15);
+  assert.deepEqual(run.handoff({ revisions: vector, include }, 17), first);
   assert.throws(() => run.accept('foyer', snapshot(11, 3), 18), /封存/);
   assert.equal(first.groups[0].team, '客流引导');
   assert.deepEqual(first.skipped.map(area => area.room), ['W / 01']);
+  assert.deepEqual(first.revisions, { foyer: 2, paper: 1, aisle: 1 });
+});
+
+test('handoff follows the checked areas and leaves unchecked required stops out of the receipt', () => {
+  const run = new RoundSession(route, 'field', 1);
+  run.accept('foyer', snapshot(12), 2);
+  const receipt = run.handoff({ revisions: revisionVector(run.records), include: ['foyer'] }, 3);
+  assert.equal(receipt.dispatch.reviewed, 1);
+  assert.deepEqual(receipt.dispatch.missing, []);
+  assert.deepEqual(receipt.dispatch.skipped, ['paper', 'aisle', 'annex']);
+  assert.deepEqual(receipt.skipped.map(area => area.room), ['E / 02', 'N / 01', 'W / 01']);
+  assert.match(receipt.groups[0].lines[0].instruction, /安排分流/);
+});
+
+test('a checked additional stop without takeover confirmation still blocks the handoff', () => {
+  const run = new RoundSession(route, 'field', 1);
+  run.accept('foyer', snapshot(12), 2);
+  run.accept('paper', snapshot('normal'), 3);
+  run.accept('aisle', snapshot(['light']), 4);
+  const include = ['foyer', 'paper', 'aisle', 'annex'];
+  assert.throws(() => run.handoff({ revisions: revisionVector(run.records), include }, 5), /待接管/);
+  assert.throws(() => run.handoff({ revisions: revisionVector(run.records), include: [] }, 6), /勾选/);
+  assert.throws(() => run.handoff({ revisions: revisionVector(run.records), include: ['annex', 'annex'] }, 6), /重复/);
+  assert.throws(() => run.handoff({ revisions: revisionVector(run.records), include: ['nowhere'] }, 6), /不属于/);
+});
+
+test('a red card cancelled while loading cannot dispatch a suspension after takeover', () => {
+  const paper = route.sections.find(area => area.id === 'paper');
+  const root = { querySelector: () => ({ textContent: '' }), dataset: {} };
+  const owner = new AreaOwner(paper, blankRecords(route).paper, root);
+  const journal = new InputJournal(route.sections);
+  journal.append({ serial: 1, area: 'paper', at: 1, verb: 'select', key: 'stop' });
+  journal.append({ serial: 2, area: 'paper', at: 2, verb: 'select', key: 'normal' });
+  owner.transition('queued');
+  owner.transition('loading');
+  owner.connect({ paint() {} });
+  journal.drain('paper', 'replay', item => owner.consume(item, true));
+  owner.confirm();
+  assert.equal(owner.snapshot().value, 'normal');
+  const run = new RoundSession(route, 'training', 1);
+  run.accept('foyer', snapshot(11), 2);
+  run.accept('paper', owner.snapshot(), 3);
+  run.accept('aisle', snapshot(['light', 'path', 'door']), 4);
+  const receipt = run.handoff({ revisions: revisionVector(run.records), include: ['foyer', 'paper', 'aisle'] }, 5);
+  const duty = receipt.dispatch.duties.find(item => item.area === 'paper');
+  assert.equal(duty.level, 0);
+  assert.equal(duty.instruction, '继续定时读卡');
+  assert.equal(receipt.dispatch.status, '例行巡视');
+  assert.equal(receipt.groups.some(group => group.level === 2), false);
+});
+
+test('an unchecked stop with a red reading stays out of the sealed dispatch', () => {
+  const run = new RoundSession(route, 'training', 1);
+  run.accept('foyer', snapshot(11), 2);
+  run.accept('paper', snapshot('stop'), 3);
+  run.accept('aisle', snapshot(['light', 'path', 'door']), 4);
+  const receipt = run.handoff({ revisions: revisionVector(run.records), include: ['foyer', 'aisle'] }, 5);
+  assert.equal(receipt.dispatch.status, '例行巡视');
+  assert.equal(receipt.dispatch.duties.some(item => item.area === 'paper'), false);
+  assert.deepEqual(receipt.skipped.map(area => area.room), ['E / 02', 'W / 01']);
+});
+
+function stubOwners(records, phases = {}) {
+  return new Map(route.sections.map(area => [area.id, {
+    phase: phases[area.id] ?? 'readable',
+    row: structuredClone(records[area.id]),
+    snapshot() { return structuredClone(this.row); }
+  }]));
+}
+
+const settledChannel = { settled: () => true, status: () => '读数已同步', closed: false };
+
+test('review desk allows handoff by the checked areas while unvisited required stops stay out', () => {
+  const records = blankRecords(route);
+  records.foyer = snapshot(12);
+  const owners = stubOwners(records, { foyer: 'live' });
+  const journal = new InputJournal(route.sections);
+  const review = reviewRound(route, owners, journal, settledChannel, new Set(['foyer']));
+  assert.equal(review.ready, true);
+  assert.deepEqual(review.dispatch.skipped, ['paper', 'aisle', 'annex']);
+  const blocked = reviewRound(route, owners, journal, settledChannel, new Set(['foyer', 'annex']));
+  assert.equal(blocked.ready, false);
+  assert.ok(blocked.issues.some(issue => issue.includes('待接管确认')));
+  assert.equal(blocked.next, 'annex');
+});
+
+test('review desk reuses a server-confirmed reading for a checked stop without takeover', () => {
+  const records = blankRecords(route);
+  records.foyer = snapshot(11);
+  records.paper = snapshot('normal');
+  records.aisle = snapshot(['light']);
+  records.annex = snapshot(3);
+  const owners = stubOwners(records);
+  const journal = new InputJournal(route.sections);
+  const selected = new Set(['foyer', 'paper', 'aisle', 'annex']);
+  const review = reviewRound(route, owners, journal, settledChannel, selected);
+  assert.equal(review.ready, true);
+  const duty = review.dispatch.duties.find(item => item.area === 'annex');
+  assert.equal(duty.reading, '3 人');
+  assert.equal(review.dispatch.skipped.length, 0);
 });
 
 test('shelf expires aged rounds and enforces live capacity', () => {
@@ -245,6 +348,8 @@ test('loopback SSR sends initial content and the immutable build without eagerly
   const html = await (await fetch(host + response.headers.get('location'))).text();
   assert.match(html, /11 人/);
   assert.match(html, /data-submit class="primary" disabled/);
+  assert.match(html, /data-include="foyer" checked/);
+  assert.match(html, /data-include="annex">/);
   assert.doesNotMatch(html, /\/islands\//);
   const entry = html.match(/src="([^"]+\/runtime\/start\.js)"/)[1];
   const asset = await fetch(host + entry);
@@ -265,12 +370,17 @@ test('same HTTP round serves reconciled state, dispatch download and read-only r
   assert.equal((await post('/area/foyer', snapshot(12))).status, 200);
   assert.equal((await post('/area/dock', snapshot(['sign']))).status, 200);
   const state = await (await fetch(api + '/state')).json();
-  const handoff = await post('/handoff', { revisions: revisionVector(state.records) });
+  const handoff = await post('/handoff', {
+    revisions: revisionVector(state.records),
+    include: ['foyer', 'dock']
+  });
   assert.equal(handoff.status, 200);
   const text = await (await fetch(host + path + '/duties.txt')).text();
   assert.match(text, /安排分流/);
   assert.match(text, /入口垫平整/);
+  assert.match(text, /未收录的巡检区域/);
   const receipt = await (await fetch(host + path)).text();
   assert.match(receipt, /已交班/);
+  assert.match(receipt, /本轮未收录的区域/);
   assert.doesNotMatch(receipt, /runtime\/start/);
 });

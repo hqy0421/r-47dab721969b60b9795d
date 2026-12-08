@@ -84,7 +84,7 @@ export function dutySheet(receipt) {
     lines.push('');
   }
   if (receipt.skipped.length) {
-    lines.push('未收录的附加巡检');
+    lines.push('未收录的巡检区域');
     for (const area of receipt.skipped) {
       lines.push(safeLine(area.room) + ' | ' + safeLine(area.title));
     }

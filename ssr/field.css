@@ -214,6 +214,30 @@ meter, progress {
 .desk > h2 {
   margin-top: 0;
 }
+.desk-selection {
+  display: grid;
+  gap: .35rem;
+  margin-bottom: .8rem;
+  padding: .4rem 0 .6rem;
+  border-top: 1px solid var(--rule);
+}
+.desk-selection .pick {
+  display: flex;
+  align-items: baseline;
+  gap: .5rem;
+  font-size: .9rem;
+  cursor: pointer;
+}
+.desk-selection .pick input {
+  accent-color: var(--green);
+}
+.desk-selection .pick small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.desk-selection .pick input:disabled + span {
+  color: var(--muted);
+}
 .duties, .resource-list, .tickets {
   list-style: none;
 }

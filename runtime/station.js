@@ -40,7 +40,7 @@ export class RoundStation {
       (id, phase) => this.announce(id, phase)
     );
     this.viewport = new ViewportWatch(this.owners, (...args) => this.visibility(...args));
-    this.desk = new ReviewDesk(() => this.followNext(), () => this.channel.flush(), () => this.submit());
+    this.desk = new ReviewDesk(() => this.followNext(), () => this.channel.flush(), () => this.submit(), () => this.invalidate());
     this.panel = new ExperimentPanel(view, () => this.report());
     this.index = new RouteIndex(document.querySelector('.stop-index'), this.owners);
     this.inspector = new SyncInspector(view, () => this.review().records);
@@ -111,7 +111,10 @@ export class RoundStation {
   }
 
   review() {
-    return reviewRound(this.view.route, this.owners, this.journal, this.channel);
+    const records = {};
+    for (const [id, owner] of this.owners) records[id] = owner.snapshot();
+    const selected = this.desk.selection(this.view.route, records);
+    return reviewRound(this.view.route, this.owners, this.journal, this.channel, selected);
   }
 
   invalidate() {
@@ -144,7 +147,7 @@ export class RoundStation {
     this.scheduler.pause();
     this.refresh();
     try {
-      const receipt = await this.channel.handoff(review.records);
+      const receipt = await this.channel.handoff(review.records, review.selected);
       this.closed = true;
       this.viewport.stop();
       this.index.stop();

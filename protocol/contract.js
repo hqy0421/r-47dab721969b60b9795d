@@ -53,11 +53,30 @@ export function compareSnapshot(previous, incoming) {
   return 'advance';
 }
 
-export function matchRevisions(records, proposed) {
+export function decodeInclude(route, value) {
+  if (!Array.isArray(value) || !value.length) {
+    throw new RoundError(422, 'include', '请勾选本次交班收录的区域');
+  }
+  const known = new Set(route.sections.map(section => section.id));
+  const include = new Set();
+  for (const id of value) {
+    if (typeof id !== 'string' || !known.has(id)) {
+      throw new RoundError(422, 'include', '交班区域不属于本路线');
+    }
+    if (include.has(id)) {
+      throw new RoundError(422, 'include', '交班区域重复勾选');
+    }
+    include.add(id);
+  }
+  return include;
+}
+
+export function matchRevisions(records, proposed, include) {
   if (!proposed || typeof proposed !== 'object' || Array.isArray(proposed)) return false;
-  const names = Object.keys(records);
-  if (Object.keys(proposed).length !== names.length) return false;
-  return names.every(id => Object.hasOwn(proposed, id) && proposed[id] === records[id].revision);
+  return [...include].every(id =>
+    Object.hasOwn(records, id)
+    && Object.hasOwn(proposed, id)
+    && proposed[id] === records[id].revision);
 }
 
 export function revisionVector(records) {

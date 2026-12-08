@@ -19,7 +19,7 @@ function excludedAreas(areas) {
   if (!areas.length) return '';
   const list = areas.map(area => '<li>' + escapeText(area.room) + ' · ' + escapeText(area.title) + '</li>');
   return `<section class="receipt-meta">
-    <h2>本轮未收录的附加点</h2>
+    <h2>本轮未收录的区域</h2>
     <ul>${list.join('')}</ul>
   </section>`;
 }

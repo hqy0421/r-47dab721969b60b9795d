@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { blankRecords, buildDispatch } from '../model/dispatch.js';
-import { compareSnapshot, decodeSnapshot, matchRevisions, RoundError } from './contract.js';
+import { compareSnapshot, decodeInclude, decodeSnapshot, matchRevisions, RoundError } from './contract.js';
 import { makeReceipt } from './receipt.js';
 
 export const PROFILES = Object.freeze({
@@ -66,24 +66,27 @@ export class RoundSession {
     if (this.history.length > 64) this.history.shift();
   }
 
-  handoff(proposal, now) {
-    if (!matchRevisions(this.records, proposal)) {
+  handoff(body, now) {
+    const include = decodeInclude(this.route, body?.include);
+    if (!matchRevisions(this.records, body?.revisions, include)) {
       throw new RoundError(409, 'revision', '交班读数与最后确认不符');
     }
     if (this.receipt) return structuredClone(this.receipt);
-    const dispatch = buildDispatch(this.route, this.records);
+    const dispatch = buildDispatch(this.route, this.records, include);
     if (!dispatch.ready) {
-      throw new RoundError(409, 'incomplete', '必巡点仍待接管：' + dispatch.missing.join('、'));
+      throw new RoundError(409, 'incomplete', '勾选区域仍待接管确认：' + dispatch.missing.join('、'));
     }
     this.record('seal', null, now);
     this.touched = now;
+    const sealed = {};
+    for (const id of include) sealed[id] = this.records[id].revision;
     this.receipt = makeReceipt({
       id: this.id,
       title: this.route.title,
       sections: this.route.sections,
       now,
       dispatch,
-      revisions: proposal,
+      revisions: sealed,
       sequence: this.sequence
     });
     return structuredClone(this.receipt);

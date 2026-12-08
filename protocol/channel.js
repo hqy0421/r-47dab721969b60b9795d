@@ -72,9 +72,12 @@ export class RoundChannel {
     return Object.entries(records).every(([id, record]) => this.last[id] === record.revision);
   }
 
-  async handoff(records) {
+  async handoff(records, include) {
     if (!this.settled(records)) throw new Error('请等待现场读数同步');
-    const receipt = await this.send(this.url + '/handoff', { revisions: revisionVector(records) });
+    const receipt = await this.send(this.url + '/handoff', {
+      revisions: revisionVector(records),
+      include: [...include]
+    });
     this.closed = true;
     return receipt;
   }

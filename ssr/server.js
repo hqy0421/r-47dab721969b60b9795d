@@ -44,7 +44,7 @@ function apiAction(parts, session, body) {
     return session.accept(parts[4], body, Date.now());
   }
   if (parts.length === 4 && parts[3] === 'handoff') {
-    return session.handoff(body.revisions, Date.now());
+    return session.handoff(body, Date.now());
   }
   throw new RoundError(404, 'endpoint', '找不到此单据操作');
 }
